@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "module": "commonjs", "target": "ES2023", "moduleResolution": "node",
+    "outDir": "dist", "strict": true, "noUncheckedIndexedAccess": true,
+    "emitDecoratorMetadata": true, "experimentalDecorators": true,
+    "esModuleInterop": true, "skipLibCheck": true, "sourceMap": true,
+    "types": ["node", "jest"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

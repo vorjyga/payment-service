@@ -1,0 +1,72 @@
+x-node: &node
+  build: .
+  environment: &env
+    APP_ENV: ${APP_ENV:-local}
+    DATABASE_URL: postgres://gateway:gateway@postgres:5432/gateway
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    JWT_SECRET: ${JWT_SECRET:-local-only-replace-with-a-long-random-string}
+    WEBHOOK_SECRET: ${WEBHOOK_SECRET:-local-only-webhook-secret}
+    WEBHOOK_URL: ${WEBHOOK_URL:-http://receiver:3001/events}
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: &pg
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      POSTGRES_DB: gateway
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck: &pghealth
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:56379:6379"]
+  receiver:
+    image: node:24-bookworm-slim
+    command: ["node", "/receiver.mjs"]
+    volumes: ["./scripts/receiver.mjs:/receiver.mjs:ro"]
+    environment:
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-local-only-webhook-secret}
+    ports: ["127.0.0.1:3001:3001"]
+  api:
+    <<: *node
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
+      receiver: {condition: service_started}
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
+  test-db:
+    profiles: [test]
+    image: postgres:16-alpine
+    environment:
+      <<: *pg
+      POSTGRES_DB: gateway_test
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      <<: *pghealth
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway_test"]
+  test-redis:
+    profiles: [test]
+    image: redis:7-alpine
+  tests:
+    <<: *node
+    profiles: [test]
+    build:
+      context: .
+      target: build
+    environment:
+      <<: *env
+      DATABASE_URL: postgres://gateway:gateway@test-db:5432/gateway_test
+      REDIS_HOST: test-redis
+      APP_ENV: local
+    command: ["npm", "test"]
+    depends_on:
+      test-db: {condition: service_healthy}
+      test-redis: {condition: service_started}
+volumes:
+  pgdata:
