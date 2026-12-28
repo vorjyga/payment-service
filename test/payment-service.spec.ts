@@ -39,8 +39,8 @@ async function start() {
   db = app.get(DataSource);
 }
 beforeAll(async () => {
-  if (new URL(config.database).pathname !== '/gateway_test')
-    throw new Error('Use an isolated gateway_test database');
+  if (new URL(config.database).pathname !== '/payment_service_test')
+    throw new Error('Use an isolated payment_service_test database');
   const connection = await database().initialize();
   try {
     await connection.runMigrations();

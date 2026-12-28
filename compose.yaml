@@ -2,7 +2,7 @@ x-node: &node
   build: .
   environment: &env
     APP_ENV: ${APP_ENV:-local}
-    DATABASE_URL: postgres://gateway:gateway@postgres:5432/gateway
+    DATABASE_URL: postgres://payment_service:payment_service@postgres:5432/payment_service
     REDIS_HOST: redis
     REDIS_PORT: 6379
     JWT_SECRET: ${JWT_SECRET:-local-only-replace-with-a-long-random-string}
@@ -12,14 +12,14 @@ services:
   postgres:
     image: postgres:16-alpine
     environment: &pg
-      POSTGRES_USER: gateway
-      POSTGRES_PASSWORD: gateway
-      POSTGRES_DB: gateway
+      POSTGRES_USER: payment_service
+      POSTGRES_PASSWORD: payment_service
+      POSTGRES_DB: payment_service
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports: ["127.0.0.1:55432:5432"]
     healthcheck: &pghealth
-      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      test: ["CMD-SHELL", "pg_isready -U payment_service -d payment_service"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -45,11 +45,11 @@ services:
     image: postgres:16-alpine
     environment:
       <<: *pg
-      POSTGRES_DB: gateway_test
+      POSTGRES_DB: payment_service_test
     tmpfs: [/var/lib/postgresql/data]
     healthcheck:
       <<: *pghealth
-      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway_test"]
+      test: ["CMD-SHELL", "pg_isready -U payment_service -d payment_service_test"]
   test-redis:
     profiles: [test]
     image: redis:7-alpine
@@ -61,7 +61,7 @@ services:
       target: build
     environment:
       <<: *env
-      DATABASE_URL: postgres://gateway:gateway@test-db:5432/gateway_test
+      DATABASE_URL: postgres://payment_service:payment_service@test-db:5432/payment_service_test
       REDIS_HOST: test-redis
       APP_ENV: local
     command: ["npm", "test"]

@@ -50,7 +50,7 @@ export async function createApp(): Promise<INestApplication> {
     }),
   );
   const options = new DocumentBuilder()
-    .setTitle('Payment Gateway')
+    .setTitle('Payment Service')
     .setVersion('1.0')
     .setDescription(
       'All amounts are integers in minor currency units. Financial POST requests require Idempotency-Key.',

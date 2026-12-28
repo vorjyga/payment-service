@@ -1,130 +1,143 @@
-# Payment Gateway
+# Payment Service
 
-REST API кошельков, переводов и платежей с резервированием. Стек проекта — Node.js 24, TypeScript в строгом режиме, NestJS, TypeORM, PostgreSQL 16, Redis 7 и BullMQ. Интеграционные тесты используют Jest и Supertest.
+A REST API for managing wallets, transferring funds, and reserving and capturing payments. The service uses Node.js 24, TypeScript in strict mode, NestJS, TypeORM, PostgreSQL 16, Redis 7, and BullMQ. Integration tests use Jest and Supertest.
 
-## Быстрый старт
+## Quick start
 
-Понадобится Docker с Compose. Из корня проекта выполните
+You'll need Docker with Compose. Run this command from the project root.
 
 ```sh
 docker compose up --build
 ```
 
-Compose поднимает PostgreSQL, Redis, API с обработчиками BullMQ и локальный приёмник вебхуков. Миграции применяются перед запуском API. Для запуска с настройками по умолчанию файл `.env` не требуется.
+Compose starts PostgreSQL, Redis, the API with its BullMQ workers, and a local webhook receiver. Database migrations run before the API starts. The default configuration works without an `.env` file.
 
-- [Swagger UI](http://localhost:3000/docs) и [спецификация OpenAPI](http://localhost:3000/openapi.json)
-- Порты на `127.0.0.1` — API `3000`, приёмник `3001`, PostgreSQL `55432`, Redis `56379`.
-- `docker compose down` останавливает сервисы и сохраняет данные PostgreSQL в томе `pgdata`.
+- [Swagger UI](http://localhost:3000/docs) and [OpenAPI specification](http://localhost:3000/openapi.json)
+- The services listen on `127.0.0.1` at ports `3000` (API), `3001` (webhook receiver), `55432` (PostgreSQL), and `56379` (Redis).
+- `docker compose down` stops the services and preserves PostgreSQL data in the `pgdata` volume.
 
-### Пример из задания
+### Example from the assignment
 
-Во втором терминале запустите сценарий. Он регистрирует отдельного пользователя, делает HTTP-запросы и проверяет каждую строку таблицы. Платёж и история остаются в локальной БД.
+Run the demo in a second terminal. The script registers a new user, sends HTTP requests, and checks the balances in each row of the table below. The payment and transaction history remain in the local database after the demo.
 
 ```sh
 docker compose exec -T api node --input-type=module < scripts/demo.mjs
 docker compose logs receiver
 ```
 
-| Действие | Общий баланс | Доступно | В резерве |
+| Action | Total balance | Available | Reserved |
 |---|---:|---:|---:|
-| Пополнение на $1 000 | 100000 | 100000 | 0 |
-| Резерв $250 | 100000 | 75000 | 25000 |
-| Списание $100 | 90000 | 75000 | 15000 |
-| Отмена остатка | 90000 | 90000 | 0 |
+| Deposit $1,000 | 100000 | 100000 | 0 |
+| Reserve $250 | 100000 | 75000 | 25000 |
+| Capture $100 | 90000 | 75000 | 15000 |
+| Cancel the remaining reservation | 90000 | 90000 | 0 |
 
-Все суммы в API указаны в центах или пенсах. Денежные поля в PostgreSQL имеют тип `bigint`. Для точного представления в JSON и JavaScript верхняя граница суммы и баланса равна `Number.MAX_SAFE_INTEGER`. Суммы в запросах должны быть положительными целыми числами.
+The API expresses all amounts in cents or pence. PostgreSQL stores monetary values as `bigint`. To preserve precision in JSON and JavaScript, the API limits amounts and balances to `Number.MAX_SAFE_INTEGER`. Request amounts must be positive integers.
 
-### Тестовые данные и Swagger
+### Sample data and Swagger UI
 
 ```sh
 docker compose exec api npm run seed
 ```
 
-Команда создаёт `alice@example.com` и `bob@example.com` с паролем `local-demo-123` и USD-кошельками по $1 000. Повторный запуск пропускает существующих пользователей. Идентификаторы новых кошельков выводятся в терминал.
+This command creates two users, `alice@example.com` and `bob@example.com`. Each user has the password `local-demo-123` and a USD wallet with a balance of $1,000. The command skips existing users and prints the IDs of newly created wallets to the terminal.
 
-1. В Swagger вызовите `POST /auth/login` с полями `email` и `password`. Вставьте значение `accessToken` в **Authorize**.
-2. Вызовите `GET /wallets`. Для перевода понадобятся идентификаторы кошельков обоих пользователей.
-3. Для каждого нового финансового POST задайте уникальный заголовок `Idempotency-Key`, например UUID. Это относится и к созданию кошелька. При повторе запроса сохраните прежние ключ, путь и JSON.
+1. In Swagger UI, call `POST /auth/login` with `email` and `password`. Select **Authorize** and paste the `accessToken` value.
+2. Call `GET /wallets`. You'll need both users' wallet IDs to make a transfer.
+3. Set a unique `Idempotency-Key` header, such as a UUID, for each new financial POST request, including wallet creation. When retrying a request, reuse the same key, path, and JSON body.
 
-## Интеграционные тесты
+## Integration tests
 
 ```sh
 docker compose --profile test run --rm --build tests
 docker compose --profile test stop test-db test-redis
 ```
 
-Первая команда самостоятельно запускает отдельный PostgreSQL с базой `gateway_test` в tmpfs и отдельный Redis. API в тестах запускается внутри процесса Jest. Вторая команда останавливает тестовые зависимости. Основной сервис можно оставить работающим.
+The first command starts dedicated PostgreSQL and Redis instances. PostgreSQL stores the `payment_service_test` database in tmpfs. The API runs inside the Jest process. The second command stops the test dependencies. You can leave the main service running.
 
-[Набор проверок](test/gateway.spec.ts) сравнивает баланс кошелька с суммой проводок и остатками активных платежей. Среди сценариев есть 100 одновременных переводов, 20 повторов одного запроса, перезапуск приложения, встречные переводы, ошибка триггера при зачислении, гонки подтверждений и отмены, проверка прав, курсоров и ротации JWT. Для проверки восстановления тест разрывает TCP-соединение с Redis. Локальный HTTP-сервер проверяет повторную доставку после 503 и исчерпание пяти попыток.
+The [test suite](test/payment-service.spec.ts) checks wallet balances against the sum of ledger entries and the outstanding amounts on active payments. It covers 100 concurrent transfers, 20 repetitions of the same request, application restarts, transfers in opposite directions, a trigger failure while crediting a wallet, and races between capture and cancellation. It also checks access control, pagination cursors, and JWT rotation.
 
-Отдельная сверка всех кошельков возвращает только расхождения. При корректных данных результат пуст.
+To test recovery, the suite drops the TCP connection to Redis. A local HTTP server verifies that the service retries webhook delivery after a 503 response and stops after five failed attempts.
+
+The following reconciliation query checks all wallets and returns only discrepancies. An empty result means all balances match.
 
 ```sh
-docker compose exec -T postgres psql -U gateway -d gateway < scripts/reconcile.sql
+docker compose exec -T postgres psql -U payment_service -d payment_service < scripts/reconcile.sql
 ```
 
-## Контракт API
+## API reference
 
-| Метод и путь | Назначение и поля JSON |
+| Method and path | Purpose and JSON fields |
 |---|---|
-| `POST /auth/register`, `POST /auth/login` | `email` и `password` длиной 8–128 символов. Регистрация создаёт USD-кошелёк |
-| `POST /auth/refresh` | `refreshToken`. Возвращает новую пару токенов |
-| `POST /auth/logout` | Отзывает сессию текущего Bearer-токена |
-| `GET /wallets`, `GET /wallets/:id` | Свои кошельки и поля `total`, `available`, `reserved` |
-| `POST /wallets` | `currency` принимает USD, EUR или GBP. Один кошелёк на валюту |
-| `POST /wallets/:id/deposit` | `amount`. Только при `APP_ENV=local` |
-| `POST /transfers` | `fromWalletId`, `toWalletId`, `amount`. Валюты должны совпадать |
-| `GET /wallets/:id/history` | Параметры `type`, `from`, `to`, `limit`, `cursor` |
-| `POST /payments` | `walletId`, `amount`, `expiresAt` в будущем |
-| `GET /payments`, `GET /payments/:id` | Список своих платежей и детали платежа |
-| `POST /payments/:id/capture` | `{"amount":1000}` для части или `{}` для всего остатка |
-| `POST /payments/:id/cancel` | `{}`. Освобождает остаток без возврата списаний |
+| `POST /auth/register`, `POST /auth/login` | Provide an `email` and a `password` of 8–128 characters. Registration creates a USD wallet. |
+| `POST /auth/refresh` | Exchange a `refreshToken` for a new token pair. |
+| `POST /auth/logout` | Revoke the session associated with the current bearer token. |
+| `GET /wallets`, `GET /wallets/:id` | List your wallets or retrieve one wallet. Each includes `total`, `available`, and `reserved` balances. |
+| `POST /wallets` | Set `currency` to USD, EUR, or GBP. Each user can have one wallet per currency. |
+| `POST /wallets/:id/deposit` | Deposit the specified `amount`. Available only when `APP_ENV=local`. |
+| `POST /transfers` | Provide `fromWalletId`, `toWalletId`, and `amount`. Both wallets must use the same currency. |
+| `GET /wallets/:id/history` | Query transaction history using `type`, `from`, `to`, `limit`, and `cursor`. |
+| `POST /payments` | Reserve funds by providing `walletId`, `amount`, and a future `expiresAt` timestamp. |
+| `GET /payments`, `GET /payments/:id` | List your payments or retrieve details of a single payment. |
+| `POST /payments/:id/capture` | Send `{"amount":1000}` for a partial capture or `{}` to capture the entire remaining amount. |
+| `POST /payments/:id/cancel` | Send `{}` to release the remaining reservation. Previously captured amounts stay charged. |
 
-Защищённые маршруты требуют `Authorization: Bearer <accessToken>`. Даты передаются в ISO 8601 с часовым поясом и точностью до миллисекунд. В истории `from` включительно, `to` исключительно. Записи отсортированы по убыванию номера проводки. Передавайте `nextCursor` в `cursor` со старым набором фильтров, пока значение не станет `null`. Размер страницы от 1 до 100, по умолчанию 20.
+Protected routes require the `Authorization: Bearer <accessToken>` header. Use ISO 8601 timestamps with a time zone and millisecond precision.
 
-Основные ошибки — `400` для некорректных данных или отсутствующего ключа, `401` для недействительной сессии, `404` для чужих или отсутствующих ресурсов, `409` для нехватки средств, конфликта ключа и недопустимого состояния платежа.
+Transaction history includes the `from` timestamp and excludes the `to` timestamp. Entries appear in descending order by ledger entry number. To fetch the next page, pass `nextCursor` as `cursor` and keep the same filters. Stop when the response returns `null` for the next cursor. Page sizes range from 1 to 100 entries and default to 20.
 
-## Как обеспечивается корректность
+### Common errors
 
-### Схема и журнал
+| HTTP status | Cause |
+|---|---|
+| `400` | Invalid input or a missing idempotency key |
+| `401` | Invalid session |
+| `404` | The resource does not exist or belongs to another user |
+| `409` | Insufficient funds, an idempotency key conflict, or an invalid payment state |
 
-[Миграция](src/db/migrations/initial.ts) задаёт таблицы и ограничения. TypeORM управляет пулом, миграциями, транзакциями и точками сохранения. Запросы с блокировками и изменениями данных написаны на параметризованном SQL.
+## How the service maintains consistency
 
-- `users` и `sessions` хранят хеши паролей с индивидуальной солью (scrypt) и хеши refresh-токенов. Access JWT действует 15 минут, refresh JWT — 30 дней. Условный `UPDATE` по старому хешу позволяет использовать refresh-токен один раз. Guard проверяет сессию при каждом запросе, поэтому выход сразу отзывает доступ.
-- `wallets` хранит доступную и зарезервированную суммы. `total` вычисляется как их сумма. Ограничения БД запрещают отрицательные остатки.
-- `ledger` хранит изменения обеих сумм относительно нулевого начального баланса. Вставка проводки запускает триггер, который обновляет кошелёк в той же транзакции. Триггеры запрещают прямую правку баланса, изменение, удаление и очистку журнала. Две проводки перевода имеют общий `operation_id`. Для операций с резервом есть ссылка `payment_id`.
-- `payments` хранит исходную сумму, уже списанную часть, статус и срок. Для `reserved` и `partial` остаток равен `amount - captured`. Для `captured`, `cancelled` и `expired` он равен нулю.
-- `idempotency` хранит результат финансового запроса, `webhooks` — события и состояние доставки.
+### Database schema and ledger
 
-### Одновременные запросы
+The [initial migration](src/db/migrations/initial.ts) defines the tables and constraints. TypeORM manages the connection pool, migrations, transactions, and savepoints. The service uses parameterized SQL for queries that lock rows or modify data.
 
-Используется `READ COMMITTED` с явными блокировками строк. Проверки остатка выполняются после `SELECT ... FOR UPDATE`. Перевод блокирует оба кошелька по возрастанию UUID, поэтому встречные операции берут блокировки в одинаковом порядке. Ошибка любой проводки откатывает обе стороны.
+- `users` stores password hashes generated with scrypt and a unique salt per password. `sessions` stores refresh token hashes. Access JWTs expire after 15 minutes and refresh JWTs after 30 days. A conditional `UPDATE` checks the previous hash so each refresh token works only once. The authentication guard checks the session on every protected request, so logging out revokes access immediately.
+- `wallets` stores available and reserved balances. Their sum gives the `total` balance. Database constraints prevent negative balances.
+- `ledger` records changes to both balances, starting from zero. Inserting an entry fires a trigger that updates the wallet in the same transaction. Triggers prevent direct balance changes, updates or deletions of ledger entries, and truncation of the ledger. Both entries in a transfer share an `operation_id`. Entries related to a reservation reference the payment through `payment_id`.
+- `payments` stores the original amount, the amount already captured, the payment status, and the expiration time. For payments in the `reserved` or `partial` state, the remaining amount is `amount - captured`. For `captured`, `cancelled`, and `expired` payments, it is zero.
+- `idempotency` stores the results of financial requests. `webhooks` stores events and their delivery status.
 
-При изменении существующего платежа сначала блокируется платёж, затем кошелёк. В самом `UPDATE` проверяется `clock_timestamp()` PostgreSQL. Ожидание блокировки не продлевает срок резерва. После срока capture и cancel возвращают 409, освобождение выполняет задача истечения. Повторная задача видит закрытый платёж и пропускает его.
+### Concurrent requests
 
-### Идемпотентность
+The service uses the `READ COMMITTED` isolation level with explicit row locks. It checks balances after `SELECT ... FOR UPDATE`. Transfers lock both wallets in ascending UUID order, so transfers in opposite directions acquire locks in the same order. If either ledger entry fails, both sides of the transfer roll back.
 
-[Перехватчик](src/finance/idempotency.ts) вставляет пару `(user_id, key)` под уникальным ограничением. Конкурентный запрос ждёт исхода первой транзакции. При совпадении SHA-256 от метода, URL и JSON с отсортированными ключами возвращаются прежний HTTP-статус и тело. Изменение пути или тела даёт 409. Ключ содержит от 1 до 128 видимых ASCII-символов без пробелов.
+When updating an existing payment, the service locks the payment first and then the wallet. The `UPDATE` statement checks the expiration time using PostgreSQL's `clock_timestamp()`. Waiting for a lock does not extend the reservation. Once the reservation expires, capture and cancellation requests return 409. An expiration job releases the remaining funds. If the job runs again, it skips the closed payment.
 
-Результат фиксируется вместе с проводками. При бизнес-ошибке операция откатывается до точки сохранения, ответ 4xx остаётся воспроизводимым. При внутреннем сбое откатывается вся транзакция, и запрос можно безопасно повторить. Записи сохраняются бессрочно, включая перезапуски. Для долгой эксплуатации нужна политика очистки с хранением минимум 24 часа.
+### Idempotency
 
-### Redis, истечение и вебхуки
+The [idempotency interceptor](src/finance/idempotency.ts) inserts the `(user_id, key)` pair under a unique constraint. A concurrent request with the same pair waits for the first transaction to finish. The service computes a SHA-256 hash of the HTTP method, URL, and JSON body with sorted keys. If the hash matches, the service returns the original HTTP status and response body. Reusing the key with a different path or body returns 409. Keys must contain 1–128 visible ASCII characters without spaces.
 
-При создании платежа и каждой смене статуса в той же транзакции записывается снимок события. Повторное частичное списание при сохранении статуса `partial` создаёт проводку без нового события. Для освобождения резерва источником заданий служат сами активные платежи с истёкшим `expires_at`.
+The service commits the result and ledger entries in the same transaction. If a business rule fails, the operation rolls back to a savepoint and the service retains the 4xx response for retries. An internal failure rolls back the entire transaction, so the client can safely retry the request. Idempotency records persist indefinitely across restarts. For long-term use, configure a cleanup policy that retains records for at least 24 hours.
 
-[Диспетчер](src/jobs/dispatcher.ts) каждые 500 мс читает из PostgreSQL до 100 готовых задач каждого вида. У каждой очереди BullMQ свой обработчик. Стабильный `jobId` ограничивает дубли. После потери данных Redis незавершённые задания снова попадут в очередь. До восстановления обработчика просроченный резерв остаётся недоступным.
+### Redis, payment expiration, and webhooks
 
-[Доставка](src/jobs/webhooks.ts) отправляет POST на `WEBHOOK_URL`. Заголовок `X-Signature` содержит hex HMAC-SHA256 исходных байтов JSON с ключом `WEBHOOK_SECRET`. `X-Event-Id` совпадает с `eventId` в теле. Таймаут 5 секунд, успехом считается 2xx. Лимит в пять попыток и задержки 1, 2, 4, 8 секунд сохраняются при восстановлении очереди. Для отправки обработчик занимает событие на 30 секунд и освобождает соединение с БД до HTTP-запроса.
+When the service creates a payment or changes its status, it saves an event snapshot in the same transaction. A subsequent partial capture that leaves the status at `partial` creates a ledger entry without emitting another event. Active payments whose `expires_at` timestamp has passed serve as the source of jobs that release reserved funds.
 
-Возможна повторная доставка, если получатель принял запрос, а процесс завершился до записи результата. Получателю нужно удалять дубли по `eventId`. Порядок доставки разных событий не гарантирован. Незавершённая попытка засчитывается в лимит. После исчерпания попыток статус `failed` и причина остаются в БД.
+Every 500 ms, the [dispatcher](src/jobs/dispatcher.ts) reads up to 100 ready jobs of each type from PostgreSQL. Each BullMQ queue has its own worker. A stable `jobId` helps prevent duplicate jobs. If Redis loses data, the dispatcher queues unfinished jobs again. Funds held by expired reservations remain unavailable until the worker resumes processing them.
+
+The [webhook worker](src/jobs/webhooks.ts) sends a POST request to `WEBHOOK_URL`. The `X-Signature` header contains the hex-encoded HMAC-SHA256 signature of the raw JSON bytes, computed with `WEBHOOK_SECRET`. The `X-Event-Id` header matches the `eventId` in the body.
+
+The request times out after 5 seconds. Any 2xx response counts as a successful delivery. The worker makes up to five attempts, with delays of 1, 2, 4, and 8 seconds between attempts. The attempt limit and retry schedule survive queue recovery. Before sending the HTTP request, the worker claims the event for 30 seconds and releases the database connection.
+
+If the receiver accepts a request and the worker exits before recording the result, the receiver may get the same event again. Receivers should deduplicate events by `eventId`. Events may arrive out of order. An interrupted attempt counts toward the limit. Once the worker exhausts all attempts, the database retains the `failed` status and the reason for the failure.
 
 ```sh
-docker compose exec postgres psql -U gateway -d gateway -c 'SELECT event_id, status, attempts, last_error, delivered_at FROM webhooks'
+docker compose exec postgres psql -U payment_service -d payment_service -c 'SELECT event_id, status, attempts, last_error, delivered_at FROM webhooks'
 ```
 
-## Локальная разработка и ограничения
+## Local development and limitations
 
-Для запуска Node.js на хосте используйте Node.js 24 и свободный порт 3000. Если API уже работает в Compose, сначала остановите его командой `docker compose stop api`.
+To run the API on the host, use Node.js 24 and make sure port 3000 is free. If the API is already running in Compose, stop it first with `docker compose stop api`.
 
 ```sh
 cp .env.example .env
@@ -137,4 +150,8 @@ npm run seed
 npm run dev
 ```
 
-Compose рассчитан на локальную демонстрацию. У него общедоступные тестовые секреты и один процесс для API и воркеров. Перед развёртыванием за пределами локальной машины нужны отдельные секреты, отключение `APP_ENV=local`, закрытые сетевые порты БД, отдельная роль приложения без прав изменения схемы и мониторинг `failed`. Владелец схемы может отключать триггеры. Список платежей пока выдаётся целиком, пагинация реализована для истории операций.
+The Compose configuration is intended for local demos. It uses publicly known test secrets and runs the API and workers in a single process.
+
+Before deploying beyond your local machine, replace the test secrets, disable `APP_ENV=local`, restrict network access to the database ports, and monitor webhook deliveries marked `failed`. Use a dedicated application role without permission to change the schema. The schema owner can disable triggers.
+
+Transaction history supports pagination. The payments endpoint currently returns the full list in a single response.
